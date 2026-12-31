@@ -9,23 +9,6 @@
 Махиянов Айназ Марселевич  
 Сафонов Семён Анатольевич  
 
-# Данные
-
-Для заполнения базы данных с помощью ChatGPT сгенерировано 26 004 синтетические записи. CSV-файлы находятся в папке `data/`, сведения о модели и полный промпт — в [data/generation_prompt.txt](data/generation_prompt.txt).
-
-# Порядок запуска скриптов
-В пустой базе данных PostgreSQL скрипты выполняются в следующей последовательности:
-1. `base_part/create_tables.sql` — создание 16 таблиц, первичных и внешних ключей, ограничений.
-2. `base_part/insert_data.sql` — загрузка 26 004 строк тестовых данных.
-3. `advanced_part/indexes.sql` — создание 5 B-tree индексов для ускорения основных запросов.
-4. `advanced_part/views.sql` — создание 4 обычных и 2 материализованных представлений.
-5. `advanced_part/functions.sql` — создание 3 пользовательских функций.
-6. `advanced_part/proc.sql` — создание 2 хранимых процедур.
-7. `advanced_part/triggers.sql` — создание 4 триггеров для контроля целостности данных.
-8. `advanced_part/scd.sql` — создание таблицы истории услуг `service_history` и триггера для ведения версионности (SCD Type 2).
-
-Для проверки работы функций, процедур и триггеров используются тестовые скрипты `advanced_part/calls_proc_and_fn.sql` и `advanced_part/triggers_test.sql` (выполняются внутри транзакции с `ROLLBACK`, поэтому исходные данные в базе не изменяются).
-
 # Концептуальная схема
 
 ## Основные сущности базы данных
@@ -191,6 +174,28 @@
   - (`visit_id`, `consumable_id`) в таблице `Visit_consumable`
   - (`supply_id`, `consumable_id`) в таблице `Supply_item`
 
+### Внешние ключи (`FK`):
+
+- `master.branch_id` → `branch.branch_id`
+- `shift.master_id` → `master.master_id`
+- `booking.client_id` → `client.client_id`
+- `booking.master_id` → `master.master_id`
+- `visit.booking_id` → `booking.booking_id`
+- `visit.master_id` → `master.master_id`
+- `review.visit_id` → `visit.visit_id`
+- `price.branch_id` → `branch.branch_id`
+- `price.service_id` → `service.service_id`
+- `supply.branch_id` → `branch.branch_id`
+- `supply.supplier_id` → `supplier.supplier_id`
+- `booking_service.booking_id` → `booking.booking_id`
+- `booking_service.service_id` → `service.service_id`
+- `visit_service.visit_id` → `visit.visit_id`
+- `visit_service.service_id` → `service.service_id`
+- `visit_consumable.visit_id` → `visit.visit_id`
+- `visit_consumable.consumable_id` → `consumable.consumable_id`
+- `supply_item.supply_id` → `supply.supply_id`
+- `supply_item.consumable_id` → `consumable.consumable_id`
+
 ### Ограничения уникальности (`UNIQUE`):
 - `address` и `phone` в таблице `Branch` (по отдельности)
 - `phone` в таблице `Client`
@@ -200,7 +205,14 @@
 - `booking_id` в таблице `Visit` (по одной записи может быть только один визит)
 - `visit_id` в таблице `Review` (на один визит можно оставить только один отзыв)
 
-# Аналитические SELECT-запросы
+# Создание и заполнение БД
+
+- Создание БД: [base_part/create_tables.sql](base_part/create_tables.sql).
+- Заполнение БД: [base_part/insert_data.sql](base_part/insert_data.sql).
+
+Для заполнения БД с помощью ChatGPT сгенерировано 26 004 синтетические записи (не менее 50 строк для каждой из 16 базовых таблиц). Все виды связей, указанные при проектировании, отражены в данных. CSV-файлы находятся в папке `data/`, сведения о модели и полный промпт — в [data/generation_prompt.txt](data/generation_prompt.txt). Данные отражают состояние БД на 2 июня 2026 года. Скрипт заполнения рассчитан на пустую БД после создания таблиц.
+
+# SELECT-запросы
 В проекте реализованы 15 запросов для получения оперативной и аналитической информации:
 1. Активные предварительные записи на выбранный день с указанием клиента, мастера и заказанных услуг.
 2. Количество проведённых визитов у каждого мастера.
@@ -217,3 +229,27 @@
 13. Нумерация визитов каждого клиента в хронологическом порядке (`ROW_NUMBER`).
 14. Сравнение текущей цены стрижки в филиале с предыдущим тарифом (`LAG`).
 15. Выручка каждого филиала нарастающим итогом после каждого визита.
+
+# Индексы
+
+В файле [advanced_part/indexes.sql](advanced_part/indexes.sql) созданы следующие индексы типа B-tree:
+
+- **`idx_booking_client_id`** (`Booking.client_id`): ускоряет поиск записей конкретного клиента.
+- **`idx_booking_master_date`** (`Booking.master_id`, `booking_datetime`, `booking_id`): составной индекс для поиска записей мастера за определённый период и сортировки его расписания по времени и номеру записи.
+- **`idx_visit_master_id`** (`Visit.master_id`): ускоряет выборку визитов конкретного мастера и соединение таблиц `Visit` и `Master`.
+- **`idx_supply_supplier_date`** (`Supply.supplier_id`, `supply_date`): составной индекс для поиска поставок выбранного поставщика за определённый период.
+- **`idx_visit_consumable_material`** (`Visit_consumable.consumable_id`): ускоряет поиск визитов, в которых использовался определённый расходный материал.
+
+Тип B-tree выбран, поскольку в этих запросах используются сравнения по равенству, поиск по диапазону дат и сортировка.
+
+В файле `advanced_part/scd.sql` также создан индекс **`idx_service_history_service_id`** (`service_history.service_id`) для поиска исторических версий конкретной услуги.
+
+# Дополнительная часть
+
+- `advanced_part/views.sql` — 4 обычных и 2 материализованных представления. Материализованные представления используются для отчётов по выручке филиалов и статистике мастеров; для обновления данных используется `REFRESH MATERIALIZED VIEW`.
+- `advanced_part/functions.sql` — 3 функции для расчёта среднего числа визитов в день, популярных услуг и среднего времени до отзыва.
+- `advanced_part/proc.sql` — 2 процедуры для подтверждения записи и смены тарифа.
+- `advanced_part/triggers.sql` — 4 триггера для проверки согласованности мастера записи и визита, расчёта итоговой стоимости визита и проверки переходов статуса поставки.
+- `advanced_part/scd.sql` — таблица истории услуг `service_history` и триггер сохранения версий по SCD Type 2.
+
+Скрипты `calls_proc_and_fn.sql` и `triggers_test.sql` содержат примеры проверки функций, процедур и триггеров. Их запускают после создания всех объектов дополнительной части; изменения данных в примерах откатываются через `ROLLBACK`.
