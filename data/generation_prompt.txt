@@ -1,0 +1,97 @@
+Генерация синтетических данных для проекта barbershop-db
+Сведения о модели: ChatGPT, GPT-6.2 (интерфейс ChatGPT; API не использовался).
+Дата генерации: 30.12.2026.
+Источник структуры: https://github.com/dntcs/barbershop-db/blob/main/base_part/create_tables.sql (коммит 749560c).
+Ниже приведено полное техническое задание, сформулированное для генерации данных по запросу команды. Данные полностью вымышлены.
+
+ПРОМПТ
+
+Сгенерируй согласованные синтетические данные для PostgreSQL, для учебной БД сети барбершопов. Используй только существующие поля и таблицы из следующей схемы. Не меняй структуру БД и ограничения, не добавляй новые таблицы.
+
+branch(branch_id SERIAL PK, name VARCHAR(100) NOT NULL, address VARCHAR(255) NOT NULL UNIQUE, phone VARCHAR(20) NOT NULL UNIQUE, working_hours VARCHAR(100) NOT NULL)
+master(master_id SERIAL PK, branch_id INTEGER NOT NULL FK branch, last_name VARCHAR(50) NOT NULL, first_name VARCHAR(50) NOT NULL, middle_name VARCHAR(50), specialization VARCHAR(100) NOT NULL)
+shift(shift_id SERIAL PK, master_id INTEGER NOT NULL FK master, shift_date DATE NOT NULL, start_time TIME NOT NULL, end_time TIME NOT NULL, UNIQUE(master_id, shift_date), CHECK(end_time > start_time))
+service(service_id SERIAL PK, name VARCHAR(100) NOT NULL UNIQUE, description TEXT, duration_min INTEGER NOT NULL CHECK(duration_min > 0 AND duration_min <= 480))
+price(price_id SERIAL PK, branch_id INTEGER NOT NULL FK branch, service_id INTEGER NOT NULL FK service, amount NUMERIC(10,2) NOT NULL CHECK(amount >= 0), valid_from DATE NOT NULL DEFAULT CURRENT_DATE, valid_to DATE, CHECK(valid_to IS NULL OR valid_to >= valid_from))
+supplier(supplier_id SERIAL PK, name VARCHAR(150) NOT NULL, inn VARCHAR(12) NOT NULL UNIQUE, phone VARCHAR(20) NOT NULL, email VARCHAR(100), contact_person VARCHAR(100))
+consumable(consumable_id SERIAL PK, name VARCHAR(100) NOT NULL UNIQUE, unit VARCHAR(20) NOT NULL, min_stock NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK(min_stock >= 0))
+supply(supply_id SERIAL PK, branch_id INTEGER NOT NULL FK branch, supplier_id INTEGER NOT NULL FK supplier, supply_date DATE NOT NULL DEFAULT CURRENT_DATE, status VARCHAR(30) NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','in_transit','delivered','cancelled')))
+supply_item(supply_id INTEGER NOT NULL FK supply, consumable_id INTEGER NOT NULL FK consumable, quantity NUMERIC(10,2) NOT NULL CHECK(quantity > 0), purchase_price NUMERIC(10,2) NOT NULL CHECK(purchase_price >= 0), PK(supply_id, consumable_id))
+client(client_id SERIAL PK, name VARCHAR(100) NOT NULL, phone VARCHAR(20) NOT NULL UNIQUE, birth_date DATE CHECK(birth_date <= CURRENT_DATE))
+booking(booking_id SERIAL PK, client_id INTEGER NOT NULL FK client, master_id INTEGER NOT NULL FK master, booking_datetime TIMESTAMP NOT NULL, status VARCHAR(30) NOT NULL DEFAULT 'scheduled' CHECK(status IN ('scheduled','confirmed','completed','cancelled','no_show')))
+visit(visit_id SERIAL PK, booking_id INTEGER NOT NULL UNIQUE FK booking, master_id INTEGER NOT NULL FK master, start_time TIMESTAMP NOT NULL, end_time TIMESTAMP NOT NULL, total_amount NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK(total_amount >= 0), CHECK(end_time >= start_time))
+review(review_id SERIAL PK, visit_id INTEGER NOT NULL UNIQUE FK visit, rating SMALLINT NOT NULL CHECK(rating BETWEEN 1 AND 5), comment TEXT, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)
+booking_service(booking_id INTEGER NOT NULL FK booking, service_id INTEGER NOT NULL FK service, PK(booking_id, service_id))
+visit_service(visit_id INTEGER NOT NULL FK visit, service_id INTEGER NOT NULL FK service, price_at_moment NUMERIC(10,2) NOT NULL CHECK(price_at_moment >= 0), PK(visit_id, service_id))
+visit_consumable(visit_id INTEGER NOT NULL FK visit, consumable_id INTEGER NOT NULL FK consumable, quantity_used NUMERIC(10,2) NOT NULL CHECK(quantity_used > 0), PK(visit_id, consumable_id))
+
+Дополнительные ограничения существующей схемы:
+- Номер телефона в branch, supplier, client соответствует регулярному выражению ^[+][1-9][0-9]{7,14}$.
+- ИНН состоит из 10 либо 12 цифр (^[0-9]{10}$|^[0-9]{12}$).
+- Отложенные триггеры требуют наличия хотя бы одной строки booking_service для каждой записи booking, visit_service для каждого visit и supply_item для каждой supply.
+- Все внешние ключи должны ссылаться на существующие строки.
+
+Объём и содержание:
+1. Создай не менее 50 строк в каждой из 16 таблиц. Используй 50 филиалов в разных городах, 120 мастеров, 50 услуг, 50 поставщиков, 50 расходных материалов и 500 клиентов. Смены, записи, визиты, отзывы, цены и позиции поставок сформируй в зависимости от этих справочников. Все ID целые положительные числа, первичные ключи уникальны.
+2. Используй русские имена, названия услуг, описания, комментарии и адреса. Телефоны заведомо тестовые с началом +7000, ИНН вымышленные с началом 00, электронные адреса в домене example.com. Не используй действительные контактные данные людей и организаций.
+3. Даты записей и смен — ноябрь и декабрь 2026 года, а для нескольких запланированных посещений — начало января 2027 года. Дата состояния данных — 30.12.2026. Даты рождения не позднее даты состояния данных. Часть необязательных атрибутов оставь пустой.
+4. Цены в рублях. Подготовь актуальные и предыдущие цены, без пересекающихся периодов для одного филиала и услуги. valid_to включительно. Для некоторых услуг оставь историческую цену, для актуальной valid_to = NULL.
+5. Каждый клиент записывается к существующему мастеру в пределах его смены. Используй все пять статусов booking; визиты только для completed. У одного мастера не должно быть одновременных записей, у клиента не должно быть двух записей на один день. Суммарная длительность выбранных услуг помещается в смену; время фактического посещения совпадает с записью, длительность равна сумме длительностей услуг.
+6. У каждой записи хотя бы одна услуга, часть записей содержит несколько услуг. Для completed состав оказанных услуг совпадает с заказанными; master_id в visit совпадает с booking; price_at_moment соответствует прайсу филиала на дату визита; total_amount равен сумме price_at_moment данного визита. Не создавай отзывы для записей без визита. Отзыв датируется после визита, оценки от 1 до 5.
+7. Поставки должны включать все четыре статуса. У каждой есть минимум одна позиция. Поставки со статусом delivered проведены до использований материалов. Количества в поставках и учёте расходов положительны и согласованы по единицам. Остаток материалов неотрицательный, некоторые остатки ниже min_stock.
+8. Покажи связи 1:многие и многие:многие несколькими связанными строками, а для необязательных связей оставь примеры родителей без дочерних строк (новые филиалы, клиенты без записей, мастера без смен или записей, услуги без заказов, поставщики без поставок, визиты без отзывов и расходников).
+9. Данные должны подходить для анализа выручки, спроса, расписания, отзывов, отмен и учёта расходных материалов. Не создавай намеренных нарушений бизнес-логики.
+
+Формат результата:
+- 16 CSV-файлов с заголовками полей в порядке схемы, UTF-8, разделитель запятая, пустые значения для NULL, даты YYYY-MM-DD и время HH:MM:SS.
+- Эти же данные в виде SQL-скрипта INSERT INTO public.<таблица> (<перечень полей>) VALUES (...), с явными ID в порядке от родительских таблиц к дочерним. Оберни загрузку в BEGIN и COMMIT из-за отложенных триггеров. После вставки установи начальные значения SERIAL-последовательностей на следующий свободный ID через ALTER SEQUENCE ... RESTART WITH. Скрипт предназначен для однократной загрузки в пустые таблицы, созданные исходным create_tables.sql.
+- Проверь отсутствие повторов PK/UNIQUE, наличие FK, обязательных дочерних строк, валидные статусы, даты, телефоны, цены, суммы визитов и остатки. Укажи фактическое количество строк в каждой таблице.
+
+Уточнение после сравнения со старым архивом: в SQL-форме используй стандартные значения SERIAL вместо явного задания первичных ключей. Строки вставляй в том же порядке, в каком записаны в CSV (ID с 1 подряд). В таблицах с составным ключом указывай обе составляющие. Не используй ALTER SEQUENCE. Скрипт выполняется исключительно в свежей БД после create_tables.sql, поэтому последовательности начинаются с 1. CSV по-прежнему содержит все идентификаторы.
+
+КОНЕЦ ПРОМПТА
+
+Фактическое число сгенерированных строк:
+branch: 50
+master: 120
+shift: 898
+service: 50
+price: 2784
+supplier: 50
+consumable: 50
+supply: 144
+supply_item: 2676
+client: 500
+booking: 1946
+visit: 1580
+review: 928
+booking_service: 2450
+visit_service: 1998
+visit_consumable: 9781
+Всего: 26005
+
+
+ПОВТОРНАЯ ГЕНЕРАЦИЯ ДАННЫХ: 30.12.2026
+Модель: ChatGPT, GPT-6.2.
+ПРОМПТ УТОЧНЕНИЯ:
+Адаптируй предыдущий вымышленный набор данных к 15 существующим SELECT-запросам из пользовательского архива barbershop-base-update.zip, не меняя их код. Используй исторический срез на 02.06.2026: сдвинь все даты смен, цен, поставок, записей, визитов и отзывов на 211 дней назад, сохрани даты рождения. Назови вымышленный филиал 4 «Уфа — Парковая», условный адрес «Уфа, Парковая улица, 39 (условный адрес)», услугу 1 назови «Стрижка». Для записи 16 оставь первоначальный заказ услуги 22, но сохрани фактически оказанные услуги 22 и 45: последняя добавлена при визите. Для будущей записи 1885 замени заказанную услугу 10 на услугу 49 (короткая дополнительная услуга, ранее не оказанная). Не изменяй оказанные услуги, цены, суммы визитов и количества материалов. Все остальные строки сохраняй. Составь CSV и INSERT для свежей БД с автоматически создаваемыми SERIAL, как в предыдущем наборе. Проверь ключи, даты цен, смены, суммы и результаты 15 запросов.
+КОНЕЦ ПРОМПТА УТОЧНЕНИЯ.
+
+Фактические количества в обновлённом наборе (заменяют предыдущий итог):
+branch: 50
+master: 120
+shift: 898
+service: 50
+price: 2784
+supplier: 50
+consumable: 50
+supply: 144
+supply_item: 2676
+client: 500
+booking: 1946
+visit: 1580
+review: 928
+booking_service: 2449
+visit_service: 1998
+visit_consumable: 9781
+Всего: 26004
